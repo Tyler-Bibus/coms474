@@ -8,6 +8,8 @@
 \usepackage{color}
 \usepackage{amsmath,amsthm,amssymb,multirow,paralist}
 %\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs}
+\usepackage{float}
 
 % Use 1/2-inch margins.
 \usepackage[margin=0.8in]{geometry}
@@ -57,58 +59,94 @@ functionality that enhances its performance.
 
 \section{Related Work}
 
-Please briefly introduce some related works to your project. The
-related work could be some papers related to your machine
-learning algorithm.
-
-Usually, this part accounts for 0.5 page. Here, you can list one
-or two related works for midterm. The final version could be
-finished in the final report.
-
 1. ImageNet Classification with Deep Convolutional Neural Networks.
-This paper is the AlexNet paper which set CNNs as the gold standard for image classification pre-transformers.
+This paper is the AlexNet paper which set CNNs as the gold standard for image classification pre-transformers. They found that combining several relatively novel ideas they were able to get a significantly higher accuracy than previous implementations.
+Some of these ideas were using learnable kernels, adding dropout to the linear layers, and ReLU as the non-linear activation function.
+In this project I will be effectively creating a 64x64 version of AlexNet to compare against some newer approaches (ViT).
+
+\vspace{5pt}
 
 2. An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale
 This paper is what brought transformers to image processing based on the successes transformers have had with Natural Language Processing.
+Kind of similar to AlexNet with how I will be using this as heavy inspiration for my ViT architecture and implementation.
 
-\section{Your methods name}
+\section{Dataset Methodology}
 
-In this section, you will introduce your machine learning
-algorithms used in this part.
+The dataset used for this project is the TinyImageNet dataset here https://cs231n.stanford.edu/tiny-imagenet-200.zip.
+This dataset is comprised of 200 classes, where each input feature is an image of 64x64x3 -- i.e. it is a 64 square pixel image.
+Because this dataset is pre-prepared, and we are using CNNs and ViTs which learn to extract features, there is not much for pre-processing.
 
-If you are using existing methods on a \textbf{new dataset}. You
-can talk about ``dataset collection'', ``data pre-processing'',
-``Feature selection'', ``Choices of hyper-parameter'',
-``Evaluation metrics'', etc.
+Initially we need to get the labels for the images too, otherwise we wouldn't know which class they belong to.
+After that it is optimal to do input normalization as the main feature value is 0-255 but it is better to have it be between 0-1.
+This is accomplished by taking the average and standard deviation, and while we would normally have to manually apply via dividin the average and applying std, we can use the torchvision transforms package to apply it!
+Optionally, to get additional training/validation examples, we can create duplicate images via mirroring the image horizontally (flipping could be destructive to the meaning) and by cropping. This technique might be usefull to get a more robust model for validation/testing.
 
-If you propose some \textbf{new methods}. You can talk about
-``Drawbacks of existing methods'', ``Your proposed methods'',
-``Your models based on your methods'', etc.
+\section{CNN Architecture \& Training}
 
-These are possible subsections in this part. You don't need to
-include all of them. I want to see the contents that you spend
-time on and have some insights.
+While not covered in class yet, Convolutional Neural Nets are naturally well-fit for image classification.
+This is because while we have previously made hand-made kernels (like my favorie, sobel) in order to extract particular information (i.e. features), we can instead learn these kernels!
+Hence, AlexNet! which when it first came out shattered the competition and set a new bar for the ImageNet competition! In my opinion it is quite unfortunate that transformers came out not too far later and have rendered CNNs "fine" for vision tasks but no longer state-of-the-art.
 
-This part is one of the most important sections. The length of this
-section should be about 1.5 pages.
+AlexNet used several repeated convolutions ReLU and Maxpool layers to extract features before feeding it into linear layers with dropout.
+There are many things that made AlexNet groundbreaking, largely combining multiple different innovations, but the largest one is successfully training a deep model successfully (which took these innovations with non-linear activations, pooling, dropout, etc.).
+
+My particular implementation is not too far off from the original AlexNet, only really changing the initial input to 64x64x3, because that is what the shape of the TinyImageNet feature tensor is. The actual layers are shown in the table below.
+
+
+
+For Training, I initialize the weights \& biases using Pytorch, as their built in methods are better than mine. As for hyperparameters, I am comparing several combinations of different hyperparameters: learning rate and batch size. Given I am training this on my own GPU, I want to keep the amount smaller. While the layer counts, kernel sizes, and layers themselves are hyperparameters in of themselves, I intend on trying to stay true to the original AlexNet layer schema.
+One hyperparameter I did not change was the number of epochs, which was set at a maximum of 10.
+
+\section{Vision Transformer}
+
+Honestly, despite my previous ML experience, tranformers are still relatively new to me. Given this, I will be trying to emulate a scaled down version of the model in "A Picture is worth 16x16 Words". 
+
+For the architecture, I know I will need some positional embedding based on the paper.
+I'll have to do some experimenting and calulating to ensure that I have roughly the same amount of parameters as the CNN.
 
 \section{Preliminary Results}
 
-In this section, you will list some experimental results with
-some comparisons with some baseline methods.
+I'll be talking about my early CNN results. Training across several different batches and learning rates gave the optimal model: batch size of 64 and lr of 0.0003.
 
-For example, you choose to use SVM on a new dataset. Possible
-baselines would be linear perceptron and logistic regression by
-using the same set of features.
+Training for this optimal model was only ~2.14 minutes. Which meant for my 9 interations I spent about 17 minutes training the different models. This was suprising to me given that it is still a full AlexNet and I'm not fine tuning an existing AlexNet.
 
-In this midterm report, you can use a table to show some
-preliminary results along with some discussions. This part should
-be about 0.5 page.
+The low training time is likely thanks to the relatively small initial input (and newer hardware than the AlexNet researchers had), so later layers don't grow dramatically.
+
+
+Below is the table that has the different batch sizes and learning rates with their accuracy and training times:
+
+
+\begin{table}[H]
+	\centering
+	\caption{CNN (AlexNet adapted for $64\times64$) results on TinyImageNet across batch sizes and learning rates. Each configuration was trained for 10 epochs; accuracy is measured on the official 10{,}000-image validation set.}
+	\label{tab:cnn_grid}
+	\begin{tabular}{rccc}
+		\toprule
+		Batch Size & Learning Rate & Accuracy (\%) & Training Time (s) \\
+		\midrule
+		64  & $1\times10^{-4}$ & 21.67 & 131.6 \\
+		64  & $3\times10^{-4}$ & \textbf{22.40} & 128.3 \\
+		64  & $1\times10^{-3}$ & 0.50  & 132.2 \\
+		\midrule
+		128 & $1\times10^{-4}$ & 18.45 & 109.3 \\
+		128 & $3\times10^{-4}$ & 22.33 & 110.6 \\
+		128 & $1\times10^{-3}$ & 13.15 & 105.0 \\
+		\midrule
+		256 & $1\times10^{-4}$ & 14.18 & 98.6 \\
+		256 & $3\times10^{-4}$ & 20.65 & 99.3 \\
+		256 & $1\times10^{-3}$ & 14.05 & 98.4 \\
+		\bottomrule
+	\end{tabular}
+\end{table}
+
 
 \section{Future plan}
 
-In this section, briefly discuss your plan based on current
-achievements.
+Given the CNN approach is pretty solid, I will be researching and implementing my ViT model. I am hoping that pytorch will lift a lot of the heavly lifting like it has already!
+
+After defining and completing my ViT model, I will train it with the same set of hyperparameters as the CNN and then compare the models accuracy, training time, potentially bias\^2/variance too.
+
+Given the relative simplicity implementing a CNN pytorch has made it, if creating and training a ViT is similar, I may backtrack and compare different CNN types (such as ResNet) and ViT model architectures or compare different metrics like inference latency. However, that is if it is time permitting and given that I am in both senior design and have another project for CPRE 3250 (A wikispeedia decision model) my hands might be tied!.
 
 \section{References}
 
