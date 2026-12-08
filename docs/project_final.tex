@@ -1,0 +1,355 @@
+\documentclass[11pt]{article}
+\usepackage{color}
+\usepackage{booktabs,float}
+\usepackage{graphicx}
+\graphicspath{{src/output/}{../src/output/}}
+\usepackage{amsmath,amsthm,amssymb,multirow,paralist}
+\usepackage[margin=0.8in]{geometry}
+\usepackage{hyperref}
+
+\begin{document}
+
+\begin{center}
+{\Large \textbf{Inductive Bias vs Global Attention: Comparing CNN and ViT architectures on TinyImageNet}
+
+\vspace{10pt}
+
+Project Final Report}
+
+\vspace{10pt}
+
+\textit{Team Members: Tyler Bibus}
+\end{center}
+
+\begin{abstract}
+  This project aimed to compare traditional CNNs against modern Vision Transformer models.
+  With similar parameter counts (4.86 million for the ViT and 4.76 million for the AlexNet-style CNN), the ViT achieved \textbf{26.52\% test accuracy versus 22.40\% for the CNN, an improvement of 4.12 percentage points}. The selected ViT took 175.5 seconds to train, compared with 128.3 seconds for the CNN.
+  Convolutional neural networks rely on inductive bias, which is caused by kernels assuming and combining nearby pixels. Meanwhile attention can allow
+  any pixel to attend to any other pixel, not relegated to local areas based on kernel sizes.
+  The benefits of multi-head attention outweigh the lack of inductive bias, as positional embeddings allow the model to learn nearby positions.
+
+\end{abstract}
+\section{Introduction}
+
+Convolutional neural networks were SOTA for image classification when the AlexNet paper dropped.
+However, since that paper a new strategy for feature extration has taken over, attention.
+The ImageNet competition was crucial for ending the great AI winter as it sparked competition to see who could score better on this massive image classification dataset.
+Given the compute required to train and test on ImageNet being so high, this project uses TinyImageNet: a smaller subset of ImageNet with only 200 classes and smaller images.
+
+The models picked for this is the relatively anchient AlexNet-style convolutional neural net and the more modern vision transformer.
+I had expected that the ViT would win pound-for-pound (i.e. similar parameter counts). I also expected the ViT would be cheaper to train but be more architecturally complex.
+These assumptions were only partially founded to be true.
+
+While the ViT model performed better, it required significantly more training time. Beyond just test accuracy, the convolutional neural network
+is simpler from an implementation standpoint. Inductive bias comes free with kernels, while positional encoding adds an additional step for pre-processing.
+Other improvements alongside attention, like using a new activation function, could have also contributed to the performance improvement.
+
+\section{Related Work}
+
+1. ImageNet Classification with Deep Convolutional Neural Networks \cite{krizhevsky2012alexnet}.
+This paper is the AlexNet paper which set CNNs as the gold standard for image classification pre-transformers. They found that combining several relatively novel ideas they were able to get a significantly higher accuracy than previous implementations.
+Some of these ideas were using learnable kernels, adding dropout to the linear layers, and ReLU as the non-linear activation function.
+In this project I will be effectively creating a 64x64 version of AlexNet to compare against some newer approaches (ViT).
+
+\vspace{5pt}
+
+2. An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale \cite{dosovitskiy2021vit}.
+This paper is what brought transformers to image processing based on the successes transformers have had with Natural Language Processing \cite{vaswani2017attention}.
+Kind of similar to AlexNet with how I will be using this as heavy inspiration for the ViT architecture and implementation.
+
+\section{Methodology: Dataset}
+
+The dataset used for this project is the TinyImageNet dataset \cite{le2015tiny} here \url{https://cs231n.stanford.edu/tiny-imagenet-200.zip}.
+This dataset is comprised of 200 classes, where each input feature is an image of 64x64x3 -- i.e. it is a 64 square pixel image.
+Because this dataset is pre-prepared, and we are using CNNs and ViTs which learn to extract features, there is not much for pre-processing.
+
+Initially we need to get the labels for the images too, otherwise we wouldn't know which class they belong to.
+After that it is optimal to do input normalization as the raw pixel values are 0-255.
+This is done in two steps: first the pixel values are scaled to be between 0-1, then each color channel has the mean subtracted and is divided by the standard deviation (I use the standard ImageNet mean and std).
+While we would normally have to apply this manually, we can use the torchvision transforms package \cite{paszke2019pytorch} to apply it!
+To get a more robust model, the training images are also augmented on the fly each epoch with random crops (after padding by 4 pixels) and horizontal mirroring. Vertical flipping is avoided as it could be destructive to the meaning (an upside-down dog is not something we expect to see). The augmentation is only applied to the training set, never to the validation images.
+
+\section{Methodology: Convolutional Neural Network}
+
+While not covered in class yet, Convolutional Neural Nets are naturally well-fit for image classification.
+This is because while we have previously made hand-made kernels (like my favorite, Sobel) in order to extract particular information (i.e. features), we can instead learn these kernels!
+Hence, AlexNet! which when it first came out shattered the competition and set a new bar for the ImageNet competition \cite{krizhevsky2012alexnet, russakovsky2015ilsvrc}! In my opinion it is quite unfortunate that transformers came out not too far later and have rendered CNNs "fine" for vision tasks but no longer state-of-the-art.
+
+AlexNet used several repeated convolutions ReLU and Maxpool layers to extract features before feeding it into linear layers with dropout.
+There are many things that made AlexNet groundbreaking, largely combining multiple different innovations, but the largest one is successfully training a deep model (which took these innovations with non-linear activations, pooling, dropout \cite{srivastava2014dropout}, etc.).
+
+My particular implementation keeps the original AlexNet structure (five convolutional layers with the same channel widths, followed by three linear layers), but scales it down to fit the 64x64x3 TinyImageNet images:
+\begin{itemize}
+  \item The first convolution is 5x5 with stride 2 instead of 11x11 with stride 4, since an aggressive first layer would throw away too much detail on such a small image.
+  \item An adaptive average pool shrinks the final feature map to 2x2 before the linear layers.
+  \item The hidden linear layers are 1024 wide instead of 4096.
+\end{itemize}
+This brings the model down to about 4.76 million parameters, compared to roughly 60 million in the original. The actual layers are shown in the table below.
+
+\begin{table}[H]
+	\centering
+	\caption{AlexNet-style CNN adapted for $64\times64$ TinyImageNet images. Every convolution and hidden linear layer is followed by a ReLU.}
+	\label{tab:cnn_layers}
+	\begin{tabular}{llrr}
+		\toprule
+		Layer & Configuration & Output Shape & Parameters \\
+		\midrule
+		Input        & --                                      & $3\times64\times64$   & -- \\
+		Conv1        & $5\times5$, 64 filters, stride 2, pad 2 & $64\times32\times32$  & 4,864 \\
+		MaxPool      & $3\times3$, stride 2                    & $64\times15\times15$  & -- \\
+		Conv2        & $5\times5$, 192 filters, pad 2          & $192\times15\times15$ & 307,392 \\
+		MaxPool      & $3\times3$, stride 2                    & $192\times7\times7$   & -- \\
+		Conv3        & $3\times3$, 384 filters, pad 1          & $384\times7\times7$   & 663,936 \\
+		Conv4        & $3\times3$, 256 filters, pad 1          & $256\times7\times7$   & 884,992 \\
+		Conv5        & $3\times3$, 256 filters, pad 1          & $256\times7\times7$   & 590,080 \\
+		MaxPool      & $3\times3$, stride 2                    & $256\times3\times3$   & -- \\
+		AdaptiveAvgPool & to $2\times2$, then flatten          & 1024                  & -- \\
+		\midrule
+		Dropout + FC1 & $p=0.5$, $1024\to1024$                 & 1024                  & 1,049,600 \\
+		Dropout + FC2 & $p=0.5$, $1024\to1024$                 & 1024                  & 1,049,600 \\
+		FC3 (output) & $1024\to200$                            & 200                   & 205,000 \\
+		\midrule
+		\textbf{Total} &                                       &                       & \textbf{4,755,464} \\
+		\bottomrule
+	\end{tabular}
+\end{table}
+
+For Training, I initialize the weights \& biases using Pytorch, as their built in methods are better than mine. The model is trained with cross-entropy loss using the AdamW optimizer (weight decay of $10^{-4}$) with a cosine annealing learning rate schedule. As for hyperparameters, I am comparing several combinations of different hyperparameters: learning rate and batch size. Given I am training this on my own GPU, I want to keep the amount smaller. While the layer counts, kernel sizes, and layers themselves are hyperparameters in and of themselves, I intend on trying to stay true to the original AlexNet layer schema.
+One hyperparameter I did not change was the number of epochs, which was set at a maximum of 10.
+
+\section{Methodology: Vision Transformer}
+
+Unlike the convolutional neural network, the Vision Transformer (ViT) treats an image as a sequence of patches 
+rather than applying a series of convolutions \cite{dosovitskiy2021vit}. Each $64x64$ image is divided into 64 non-overlapping $8x8$ 
+patches, which are flattened and projected into 256-dimensional tokens. A learned classification token and learned position embeddings 
+are added before the tokens enter the encoder.
+
+The encoder has six blocks, each with 8-head self-attention and a feed-forward network. 
+Attention lets each token use information from all other tokens, while the position embeddings give the model information about where 
+the patches came from. The final class token is used to as the prediction for what class the image is in. The ViT model has about 4.86 million 
+parameters, just slightly more than the CNN's 4.76 million.
+
+\begin{table}[H]
+  \centering
+  \caption{Vision Transformer adapted for $64\times64$ TinyImageNet images. Shapes exclude the batch dimension.}
+  \label{tab:vit_layers}
+  \begin{tabular}{llrr}
+    \toprule
+    Layer & Configuration & Output Shape & Parameters \\
+    \midrule
+    Input & -- & $3\times64\times64$ & -- \\
+    Patches & 64 non-overlapping $8\times8$ patches & $64\times192$ & -- \\
+    Patch projection & $192\to256$ & $64\times256$ & 49,408 \\
+    Class token & Learned token & $65\times256$ & 256 \\
+    Position embeddings & Learned 1D embeddings & $65\times256$ & 16,640 \\
+    Encoder blocks & 6 blocks, 8 heads, MLP width 1024 & $65\times256$ & 4,738,560 \\
+    LayerNorm & Applied to encoder output & $65\times256$ & 512 \\
+    Classifier & Class token, $256\to200$ & 200 & 51,400 \\
+    \midrule
+    \textbf{Total} & & & \textbf{4,856,776} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Like the CNN, the ViT is trained from scratch using cross-entropy loss, AdamW with weight decay of $10^{-4}$, and a cosine annealing learning rate schedule. I compare batch sizes of 64, 128, and 256 with learning rates of $10^{-4}$, $3x10^{-4}$, and $10^{-3}$ over 10 epochs. The selected run uses batch size 128 and learning rate $3x10^{-4}$. The model achieves 26.52\% accuracy on the validation set.
+
+\section{Experimental Results}
+
+Both models were trained from scratch on the same 90,000-image training split. A separate 10,000 images from the training set were used to select the hyperparameters and checkpoint, while the official 10,000-image validation set was saved for evaluation. Both models used the same preprocessing, augmentation, optimizer, and maximum of 10 epochs. The grid contained three batch sizes and three learning rates for each architecture. The configuration and epoch with the highest tuning accuracy were selected before comparing test results. Table~\ref{tab:results} compares the selected models.
+
+\begin{table}[H]
+  \centering
+  \caption{Selected model results on TinyImageNet. Training accuracy is measured on the unaugmented training split; training time excludes tuning evaluation.}
+  \label{tab:results}
+  \begin{tabular}{lrr}
+    \toprule
+    Metric & AlexNet-style CNN & ViT \\
+    \midrule
+    Parameters & 4,755,464 & 4,856,776 \\
+    Batch size & 64 & 128 \\
+    Learning rate & $3\times10^{-4}$ & $3\times10^{-4}$ \\
+    Training accuracy & 24.94\% & \textbf{30.49\%} \\
+    test accuracy & 22.40\% & \textbf{26.52\%} \\
+    Training time & 128.3 s & 175.5 s \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The ViT achieved 4.12 percentage points higher test accuracy with 2.13\% more parameters. Its selected run took about 37\% longer to train, although the selected runs used different batch sizes. The training times cover all 10 epochs and depend on the hardware and implementation.
+
+On the 10,000 test images, these accuracies correspond to 2,240 correct predictions for the CNN and 2,652 for the ViT. The clean training accuracy was higher than the test accuracy for both models: the gap was 2.54 percentage points for the CNN and 3.97 points for the ViT. This shows that performance was better on the training images, although these gaps alone do not explain the source of the errors. With 200 classes, random guessing would achieve 0.5\% accuracy on average, so both models learned useful information despite the difficulty of the task.
+
+The selected runs used different batch sizes, so their training times combine the effects of architecture and batch size. For a comparison using the same settings, at batch size 128 and learning rate $3\times10^{-4}$, the CNN took 110.6 seconds and the ViT took 175.5 seconds. At batch size 64 with the same learning rate, the corresponding times were 128.3 and 299.3 seconds. These measurements show the cost of these implementations on the available hardware, rather than a universal timing difference between CNNs and transformers.
+
+Table~\ref{tab:tuning} shows the best tuning accuracy for each configuration. Both models performed best on the tuning split at a learning rate of $3\times10^{-4}$. The ViT had higher tuning accuracy in every tested configuration, though the comparison is based on one run per configuration.
+
+\begin{table}[H]
+  \centering
+  \caption{Best tuning accuracy (\%) by batch size and learning rate. Bold indicates the higher accuracy for each configuration.}
+  \label{tab:tuning}
+  \begin{tabular}{rrcc}
+    \toprule
+    Batch size & Learning rate & CNN & ViT \\
+    \midrule
+    64 & $10^{-4}$ & 21.58 & \textbf{25.44} \\
+    64 & $3\times10^{-4}$ & 22.22 & \textbf{26.15} \\
+    64 & $10^{-3}$ & 0.50 & \textbf{15.24} \\
+    128 & $10^{-4}$ & 18.06 & \textbf{23.98} \\
+    128 & $3\times10^{-4}$ & 21.79 & \textbf{26.76} \\
+    128 & $10^{-3}$ & 12.74 & \textbf{22.51} \\
+    256 & $10^{-4}$ & 14.06 & \textbf{21.46} \\
+    256 & $3\times10^{-4}$ & 20.43 & \textbf{26.57} \\
+    256 & $10^{-3}$ & 14.56 & \textbf{23.51} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The learning rate had a noticeable effect. For example, at batch size 64, increasing it from $3\times10^{-4}$ to $10^{-3}$ reduced CNN tuning accuracy from 22.22\% to 0.50\% and ViT accuracy from 26.15\% to 15.24\%. A larger learning rate therefore did not consistently improve learning under this 10-epoch schedule. Batch size also mattered: at $3\times10^{-4}$ the CNN's best result used batch size 64, while the ViT's best used 128. The ViT at batch size 256 was close to its best, at 26.57\% tuning accuracy, and trained faster than the selected ViT run (135.6 versus 175.5 seconds). This illustrates a possible accuracy and training-time tradeoff, although the models were selected by tuning accuracy alone.
+
+Table~\ref{tab:learning_progress} shows how the selected models improved during training. Their tuning accuracies increased throughout the recorded epochs, and both selected their final checkpoint at epoch 10. The ViT was ahead at each of the displayed epochs. Since the tuning accuracy was still increasing at the end, these runs do not establish how either model would perform with a longer training schedule. The training accuracy in Table~\ref{tab:results} is evaluated afterward on clean images; it is not the augmented training accuracy recorded during each epoch.
+
+\begin{table}[H]
+  \centering
+  \caption{Tuning accuracy (\%) at selected epochs for the chosen configurations.}
+  \label{tab:learning_progress}
+  \begin{tabular}{rrr}
+    \toprule
+    Epoch & CNN & ViT \\
+    \midrule
+    1 & 3.29 & \textbf{8.74} \\
+    5 & 17.20 & \textbf{20.30} \\
+    8 & 21.22 & \textbf{25.68} \\
+    10 & 22.22 & \textbf{26.76} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Overall accuracy *does* not show whether the models recognize the same images, so we need a confusion matrix! Table~\ref{tab:prediction_overlap} compares their predictions on the same test images. Both models correctly classified 1,470 images. The ViT was correct on 1,182 unique images compared with 770 unique images for the CNN. Both models missed 6,578 images, leaving substantial room for improvement (Although, this dataset could also be a limiting factor).
+
+The class-by-class confusion matrices for the selected CNN and ViT are shown in Appendix~\ref{app:confusion}, Figures~\ref{fig:cnn_confusion} and~\ref{fig:vit_confusion}. The diagonal represents correct predictions for each true class, entries that are not on the diagonal show which other classes the model predicted (False predictions). Each row is normalized by the number of test images in that true class.
+
+\begin{table}[H]
+  \centering
+  \caption{Correctness of selected model predictions on the 10,000 test images.}
+  \label{tab:prediction_overlap}
+  \begin{tabular}{lrr}
+    \toprule
+    & ViT correct & ViT incorrect \\
+    \midrule
+    CNN correct & 1,470 & 770 \\
+    CNN incorrect & 1,182 & 6,578 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+I retrained each selected configuration on three bootstrap samples to estimate bias and variance on the test images. These estimates use squared probability error summed across classes (the multiclass Brier score), so they do not decompose classification error.
+
+\begin{table}[H]
+  \centering
+  \caption{Empirical bootstrap bias and variance estimates.}
+  \label{tab:bias_variance}
+  \begin{tabular}{lrr}
+    \toprule
+    Metric & CNN & ViT \\
+    \midrule
+    Bias squared & 0.86799 & \textbf{0.84395} \\
+    Variance & \textbf{0.01758} & 0.01869 \\
+    Mean Brier score & 0.88557 & \textbf{0.86263} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The ViT has lower estimated bias squared and a lower mean Brier score, with slightly higher variance than the CNN. The mean Brier score here is the average over the three bootstrap models, rather than the score of the selected model. Because the bootstrap samples and training seeds both change, the variance reflects both sources of variation. Three retrainings give only a rough estimate, and the observed labels do not allow irreducible label noise to be separated out.
+
+These experiments support the ViT's advantage for the two implementations and training budget tested here. They do not isolate attention as the cause: the architectures also differ in normalization, activation functions, dropout, and other design choices. Each grid configuration was trained once, so further independent seeds would help establish how consistently the accuracy difference holds. Longer runs would also help determine whether the relative results change after 10 epochs.
+
+\section{Conclusion}
+
+The ViT model defenitly out performed the CNN, however it was much closer than I anticipated. This could be because TinyImageNet is not
+a great dataset, as its pixelated nature can make recognizing features difficult causing both of them to hit a wall.
+
+However, the main draw of the ViT over the CNN is the scalability. CNNs have much heavier diminishing returns, while transformers scale well.
+Taking a higher parameter count ViT would out have better scaling than a CNN, as adding more layers doesn't always help; at least not without residuals.
+
+The training of the ViT taking that much longer suprised me, but I suppose it was an incorrect assumption on my part.
+Originally, I assumed that CNNs did more flops as you do the sliding window. However, it makes more sense that each added head means you must comapre each patch to each patch x the number of heads.
+
+\section{References}
+
+\begin{thebibliography}{99}
+
+\bibitem{krizhevsky2012alexnet}
+A.~Krizhevsky, I.~Sutskever, and G.~E. Hinton.
+\newblock ImageNet classification with deep convolutional neural networks.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, volume~25, 2012.
+
+\bibitem{dosovitskiy2021vit}
+A.~Dosovitskiy, L.~Beyer, A.~Kolesnikov, D.~Weissenborn, X.~Zhai, T.~Unterthiner, M.~Dehghani, M.~Minderer, G.~Heigold, S.~Gelly, J.~Uszkoreit, and N.~Houlsby.
+\newblock An image is worth 16x16 words: Transformers for image recognition at scale.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2021.
+
+\bibitem{vaswani2017attention}
+A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez, {\L}.~Kaiser, and I.~Polosukhin.
+\newblock Attention is all you need.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, volume~30, 2017.
+
+\bibitem{le2015tiny}
+Y.~Le and X.~Yang.
+\newblock Tiny ImageNet visual recognition challenge.
+\newblock CS231N course report, Stanford University, 2015.
+\newblock \url{https://cs231n.stanford.edu/tiny-imagenet-200.zip}.
+
+\bibitem{deng2009imagenet}
+J.~Deng, W.~Dong, R.~Socher, L.-J. Li, K.~Li, and L.~Fei-Fei.
+\newblock ImageNet: A large-scale hierarchical image database.
+\newblock In \emph{IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, 2009.
+
+\bibitem{russakovsky2015ilsvrc}
+O.~Russakovsky, J.~Deng, H.~Su, J.~Krause, S.~Satheesh, S.~Ma, Z.~Huang, A.~Karpathy, A.~Khosla, M.~Bernstein, A.~C. Berg, and L.~Fei-Fei.
+\newblock ImageNet large scale visual recognition challenge.
+\newblock \emph{International Journal of Computer Vision}, 115(3):211--252, 2015.
+
+\bibitem{he2016resnet}
+K.~He, X.~Zhang, S.~Ren, and J.~Sun.
+\newblock Deep residual learning for image recognition.
+\newblock In \emph{IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, 2016.
+
+\bibitem{srivastava2014dropout}
+N.~Srivastava, G.~Hinton, A.~Krizhevsky, I.~Sutskever, and R.~Salakhutdinov.
+\newblock Dropout: A simple way to prevent neural networks from overfitting.
+\newblock \emph{Journal of Machine Learning Research}, 15(56):1929--1958, 2014.
+
+\bibitem{paszke2019pytorch}
+A.~Paszke, S.~Gross, F.~Massa, A.~Lerer, J.~Bradbury, G.~Chanan, et~al.
+\newblock PyTorch: An imperative style, high-performance deep learning library.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, volume~32, 2019.
+
+\bibitem{mckinney2010pandas}
+W.~McKinney.
+\newblock Data structures for statistical computing in Python.
+\newblock In \emph{Proceedings of the 9th Python in Science Conference}, pages 56--61, 2010.
+
+\end{thebibliography}
+
+\clearpage
+\appendix
+\section{Confusion Matrices}
+\label{app:confusion}
+
+These matrices show the selected models' predictions on the test validation set. Rows represent true classes and columns represent predicted classes; both models use the same class indices. Each cell gives the fraction of images in the true class assigned to the predicted class.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.85\textwidth]{cnn/confusion_matrix.png}
+  \caption{Row-normalized confusion matrix for the selected AlexNet-style CNN.}
+  \label{fig:cnn_confusion}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.85\textwidth]{vit/confusion_matrix.png}
+  \caption{Row-normalized confusion matrix for the selected Vision Transformer.}
+  \label{fig:vit_confusion}
+\end{figure}
+
+\end{document}
